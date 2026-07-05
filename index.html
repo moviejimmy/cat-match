@@ -161,8 +161,26 @@
     box-shadow:inset 0 2px 4px #00000015;background:#fff;color:var(--ink);text-align:center;
   }
   #name-input:focus{outline:2.5px solid var(--accent)}
+
+  /* ---------- juice: particles, beams, shake ---------- */
+  .particle{position:absolute;border-radius:50%;pointer-events:none;z-index:4;
+    animation:part .55s cubic-bezier(.2,.6,.4,1) forwards}
+  @keyframes part{
+    from{transform:translate(var(--px),var(--py)) scale(1);opacity:1}
+    to{transform:translate(calc(var(--px) + var(--dx)),calc(var(--py) + var(--dy))) scale(.2);opacity:0}
+  }
+  .beam{position:absolute;pointer-events:none;z-index:3;border-radius:8px;
+    background:linear-gradient(90deg,transparent,#F6D67Bee,#fff8,#F6D67Bee,transparent);
+    animation:beamfade .38s ease-out forwards}
+  @keyframes beamfade{from{opacity:1}to{opacity:0}}
+  #board.shake{animation:shake .3s ease}
+  @keyframes shake{0%,100%{transform:translate(0,0)}20%{transform:translate(-5px,3px)}40%{transform:translate(4px,-4px)}60%{transform:translate(-3px,-2px)}80%{transform:translate(2px,3px)}}
+  .snd-btn{border:none;background:#fff;border-radius:999px;width:36px;height:36px;font-size:16px;
+    box-shadow:0 2px 0 #C9C2AD;cursor:pointer;flex:none}
   @media (prefers-reduced-motion: reduce){
     .tile{transition:none}
+    .particle,.beam{display:none}
+    #board.shake{animation:none}
     .tile.selected{animation:none;outline:3px solid var(--accent)}
     .tile.boss{animation:none}
   }
@@ -178,12 +196,14 @@
     <div id="level-grid"></div>
     <div id="total-stars"></div>
     <button id="trophy-btn">🏆 排行榜 Leaderboard</button>
+    <button class="snd-btn" id="mute-title">🔊</button>
   </div>
 
   <div id="game-screen" class="screen">
     <div id="hud">
       <div class="hud-row">
         <button id="back-btn">&larr;</button>
+        <button class="snd-btn" id="mute-game">🔊</button>
         <div class="pill" id="level-pill">Level 1</div>
         <div class="pill" id="rest-pill"><img id="rest-img" alt="">💤</div>
         <div class="pill" id="moves-pill">Moves <b id="moves-val">25</b></div>
@@ -376,6 +396,91 @@ async function persist(){
   const raw = JSON.stringify(save);
   try{ localStorage.setItem(SAVE_KEY, raw); }catch(e){}
   try{ await window.storage.set(SAVE_KEY, raw); }catch(e){}
+}
+
+/* ---------- audio (synthesized, no files) ---------- */
+let AC=null, muted=false;
+try{ muted = localStorage.getItem("neko-muted")==="1"; }catch(e){}
+function ensureAudio(){
+  if(AC) { if(AC.state==="suspended") AC.resume(); return; }
+  try{ AC = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){}
+}
+function tone(f,dur,type,vol,delay,slideTo){
+  if(muted||!AC) return;
+  try{
+    const t=AC.currentTime+(delay||0);
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type=type||"sine";
+    o.frequency.setValueAtTime(f,t);
+    if(slideTo) o.frequency.exponentialRampToValueAtTime(slideTo,t+dur);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(vol||0.15,t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(g); g.connect(AC.destination);
+    o.start(t); o.stop(t+dur+0.05);
+  }catch(e){}
+}
+const SFX={
+  swap(){ tone(240,.09,"triangle",.10); },
+  bounce(){ tone(130,.12,"triangle",.12,0,100); },
+  pop(chain){
+    const f=320*Math.pow(1.18,Math.min(chain-1,6));
+    tone(f,.13,"triangle",.16); tone(f*2,.10,"sine",.07,.02);
+  },
+  special(){ tone(660,.09,"sine",.14); tone(990,.12,"sine",.14,.08); },
+  zoom(){ tone(280,.24,"sawtooth",.10,0,1100); },
+  boss(){ tone(262,.5,"triangle",.13); tone(330,.5,"triangle",.13,.02); tone(392,.55,"triangle",.13,.04); tone(523,.4,"sine",.10,.1); },
+  fish(){ tone(520,.14,"sine",.14,0,180); tone(880,.16,"sine",.12,.14); },
+  wake(){ tone(500,.08,"sine",.12); tone(760,.1,"sine",.12,.07); },
+  win(){ [523,659,784,1047].forEach((f,i)=>tone(f,.16,"triangle",.15,i*.11)); },
+  lose(){ tone(330,.3,"triangle",.13,0,240); tone(220,.4,"triangle",.11,.22,160); },
+};
+function updateMuteBtns(){
+  const ic = muted?"🔇":"🔊";
+  const a=$("mute-title"), b=$("mute-game");
+  if(a)a.textContent=ic; if(b)b.textContent=ic;
+}
+function toggleMute(){
+  muted=!muted;
+  try{ localStorage.setItem("neko-muted", muted?"1":"0"); }catch(e){}
+  updateMuteBtns();
+  if(!muted){ ensureAudio(); tone(660,.08,"sine",.12); }
+}
+
+/* ---------- particle & beam effects ---------- */
+const PARTICLE_COLORS={
+  tuxedo2:"#F2A9B8", tuxedo3:"#F2A9B8", fluffy:"#8FC2E4", silver:"#DFC26A",
+  grey:"#A8C785", orange:"#BFA0DD", tabby:"#EBA96E", tabby2:"#EBA96E",
+  treat:"#7FD4E8", "__boss":"#F6D67B"
+};
+function burst(r,c,color,n){
+  const [x,y]=cellXY(r,c);
+  const cx=x+cellSize/2, cy=y+cellSize/2;
+  for(let i=0;i<n;i++){
+    const p=document.createElement("div");
+    p.className="particle";
+    const sz=4+Math.random()*6;
+    const ang=Math.random()*Math.PI*2, dist=cellSize*(0.7+Math.random()*0.9);
+    p.style.cssText=`width:${sz}px;height:${sz}px;background:${color};left:0;top:0;`+
+      `--px:${cx-sz/2}px;--py:${cy-sz/2}px;--dx:${Math.cos(ang)*dist}px;--dy:${Math.sin(ang)*dist}px;`;
+    boardEl.appendChild(p);
+    setTimeout(()=>p.remove(),600);
+  }
+}
+function beam(r,c){
+  const th=Math.max(10,cellSize*0.35);
+  const h=document.createElement("div");
+  h.className="beam";
+  h.style.cssText=`left:${pad}px;top:${cellXY(r,c)[1]+cellSize/2-th/2}px;width:${cellSize*COLS+gap*(COLS-1)}px;height:${th}px;`;
+  const v=document.createElement("div");
+  v.className="beam";
+  v.style.cssText=`left:${cellXY(r,c)[0]+cellSize/2-th/2}px;top:${pad}px;width:${th}px;height:${cellSize*ROWS+gap*(ROWS-1)}px;background:linear-gradient(180deg,transparent,#F6D67Bee,#fff8,#F6D67Bee,transparent);`;
+  boardEl.appendChild(h); boardEl.appendChild(v);
+  setTimeout(()=>{h.remove();v.remove();},420);
+}
+function shakeBoard(){
+  boardEl.classList.remove("shake"); void boardEl.offsetWidth; boardEl.classList.add("shake");
+  setTimeout(()=>boardEl.classList.remove("shake"),350);
 }
 
 /* ---------- state ---------- */
@@ -683,6 +788,7 @@ function updateHUD(){
 /* ---------- input ---------- */
 let touchStart=null;
 boardEl.addEventListener("pointerdown", e=>{
+  ensureAudio();
   if(busy) return;
   const rect=boardEl.getBoundingClientRect();
   const x=e.clientX-rect.left, y=e.clientY-rect.top;
@@ -736,12 +842,14 @@ async function trySwap(r1,c1,r2,c2){
   await sleep(200);
   const fishMove = A.type==="treat"||B.type==="treat";
   if(fishMove || wouldMatchAt(r1,c1)||wouldMatchAt(r2,c2)){
+    SFX.swap();
     lastSwapCells=[[r1,c1],[r2,c2]];
     moves--;
     updateHUD();
     await resolve();
     endCheck();
   } else {
+    SFX.bounce();
     board[r1][c1]=A; board[r2][c2]=B;
     placeTile(A,r1,c1); placeTile(B,r2,c2);
     await sleep(200);
@@ -751,6 +859,7 @@ async function trySwap(r1,c1,r2,c2){
 
 async function bossPop(type){
   busy=true;
+  SFX.boss(); shakeBoard();
   moves--;
   const marks=new Set();
   for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
@@ -764,7 +873,7 @@ async function bossPop(type){
   busy=false;
 }
 
-function expandZooms(marks){
+function expandZooms(marks, blasts){
   let grew=true;
   while(grew){
     grew=false;
@@ -773,6 +882,7 @@ function expandZooms(marks){
       const t=board[r][c];
       if(t&&t.power==="zoom"&&!t._blasted){
         t._blasted=true;
+        if(blasts) blasts.push([r,c]);
         for(let cc=0;cc<COLS;cc++){ const x=board[r][cc]; if(x&&isCat(x)&&!x.frozen&&!marks.has(r+","+cc)){ marks.add(r+","+cc); grew=true; } }
         for(let rr=0;rr<ROWS;rr++){ const x=board[rr][c]; if(x&&isCat(x)&&!x.frozen&&!marks.has(rr+","+c)){ marks.add(rr+","+c); grew=true; } }
       }
@@ -797,6 +907,7 @@ async function resolve(presetMarks){
             marks.delete(key);
             const t=board[cell[0]][cell[1]];
             if(run.len>=5) makeBoss(t); else if(!t.power) makeZoom(t);
+            SFX.special();
           }
         }
       });
@@ -807,7 +918,10 @@ async function resolve(presetMarks){
       break;
     }
     chain++;
-    expandZooms(marks);
+    const blasts=[];
+    expandZooms(marks, blasts);
+    blasts.forEach(([br,bc])=>beam(br,bc));
+    if(blasts.length) SFX.zoom();
     // wake sleepers adjacent to pops
     const toWake=[];
     marks.forEach(k=>{
@@ -823,6 +937,8 @@ async function resolve(presetMarks){
     if(pts===0) pts=marks.size*20;
     pts*=chain;
     score+=pts;
+    SFX.pop(chain);
+    if(chain>=3 || marks.size>=8) shakeBoard();
     if(navigator.vibrate) navigator.vibrate(chain>1?[20,30,20]:15);
     if(chain>1){
       const cb=$("combo-banner");
@@ -837,10 +953,12 @@ async function resolve(presetMarks){
       const t=board[r][c];
       if(!t) return;
       if(isCat(t)&&collected.hasOwnProperty(t.type)) collected[t.type]++;
+      burst(r,c, PARTICLE_COLORS[t.type]||"#fff", marks.size>10?2:4);
       t.el.classList.add("pop");
       setTimeout(()=>t.el.remove(),300);
       board[r][c]=null;
     });
+    if(toWake.some(t=>t.frozen)) SFX.wake();
     toWake.forEach(t=>{ if(t.frozen) wakeTile(t); });
     updateHUD();
     await sleep(300);
@@ -899,6 +1017,8 @@ function deliverTreats(){
     const t=board[bp]&&board[bp][c];
     if(t&&t.type==="treat"){
       treatsDelivered++; score+=150; n++;
+      SFX.fish();
+      burst(bp,c,PARTICLE_COLORS.treat,6);
       t.el.classList.add("pop");
       setTimeout(()=>t.el.remove(),300);
       board[bp][c]=null;
@@ -924,6 +1044,7 @@ function endCheck(){
     if(level.obj==="score") stars = score>=level.target*1.5?3 : score>=level.target*1.2?2 : 1;
     else stars = moves>=5?3 : moves>=2?2 : 1;
     if((save.stars[lv]||0) < stars){ save.stars[lv]=stars; persist(); }
+    SFX.win();
     submitScore();
     openModal({
       cat:benched, title:"Level "+lv+" clear!",
@@ -934,6 +1055,7 @@ function endCheck(){
       secondary:"Menu", onSecondary:()=>{ closeModal(); if(!save.name) openNameDialog(); goMenu(); }
     });
   } else if(moves<=0){
+    SFX.lose();
     openModal({
       cat:"silver", title:"Out of moves",
       stars:"",
@@ -990,6 +1112,9 @@ window.addEventListener("resize", ()=>{
 });
 
 $("trophy-btn").onclick=openLeaderboard;
+$("mute-title").onclick=toggleMute;
+$("mute-game").onclick=toggleMute;
+updateMuteBtns();
 $("lb-close").onclick=()=>$("lb-overlay").classList.remove("show");
 $("lb-name-btn").onclick=()=>{ $("lb-overlay").classList.remove("show"); openNameDialog(); };
 $("name-save").onclick=()=>{
